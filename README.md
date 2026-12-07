@@ -23,6 +23,14 @@ Luego abre **http://127.0.0.1:8000**. Ahí está la página web. Si prefieres pr
 
 La página guarda la sesión en tu navegador. Para salir, pulsa **Salir** arriba a la derecha.
 
+## Probar y evaluar
+
+1. En **Documentos**, arrastra todos los archivos de `ejemplos/documentos` (son datos inventados).
+2. En **Preguntar**, abre **Preguntas de ejemplo**.
+3. Para medir los aciertos: `.\.venv\Scripts\python.exe ejemplos\evaluar.py`.
+
+Sin un proveedor de IA, la búsqueda solo entiende las palabras escritas en los documentos, no los sinónimos.
+
 ## Formatos admitidos
 
 - Documentos: PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`).

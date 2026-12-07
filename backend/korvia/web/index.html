@@ -2,120 +2,203 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>KORVIA — tus documentos respondidos</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css?v=4">
 </head>
 <body>
-  <header class="topbar">
-    <div>
-      <h1>KORVIA</h1>
-      <p>Tus documentos, respondidos con fuentes.</p>
+  <section id="login-panel" class="auth">
+    <div class="auth-intro">
+      <div class="brand"><span class="logo">K</span> KORVIA</div>
+      <h1>El conocimiento de tu empresa, con la fuente a la vista.</h1>
+      <p>Manuales, procedimientos y registros en un solo lugar para consultarlos en segundos.</p>
+      <figure class="demo" aria-label="Ejemplo de respuesta">
+        <small>Ejemplo</small>
+        <strong>¿Cada cuánto se cambia el filtro?</strong>
+        <blockquote>El filtro de aire se cambia <mark>cada seis meses</mark>.</blockquote>
+        <figcaption><span class="filetype" data-kind="pdf">PDF</span> Manual de mantenimiento · página 12</figcaption>
+      </figure>
     </div>
-    <div id="session" class="session"></div>
-  </header>
-
-  <main>
-    <section id="login-panel" class="card">
-      <h2>Entrar</h2>
+    <div class="auth-box card">
+      <div class="switch">
+        <button type="button" data-auth="login" class="active" aria-pressed="true">Entrar</button>
+        <button type="button" data-auth="register" aria-pressed="false">Crear cuenta</button>
+      </div>
       <form id="login-form" class="form">
         <label>Correo <input id="login-email" type="email" required autocomplete="username"></label>
         <label>Contraseña <input id="login-password" type="password" required autocomplete="current-password"></label>
         <button type="submit">Entrar</button>
       </form>
-      <details>
-        <summary>¿No tienes cuenta? Crear una</summary>
-        <form id="register-form" class="form">
-          <label>Correo <input id="register-email" type="email" required></label>
-          <label>Contraseña <input id="register-password" type="password" minlength="8" required></label>
-          <label>Empresa <input id="register-company" type="text" required></label>
-          <button type="submit">Crear cuenta</button>
-        </form>
-      </details>
-    </section>
-
-    <section id="app-panel" hidden>
-      <div class="context">
-        <label>Empresa
-          <select id="tenant-select"></select>
+      <form id="register-form" class="form" hidden>
+        <label>Correo <input id="register-email" type="email" required autocomplete="username"></label>
+        <label>Contraseña <input id="register-password" type="password" minlength="8" required autocomplete="new-password">
+          <small>Mínimo 8 caracteres.</small>
         </label>
-        <span id="role-label" class="badge"></span>
-      </div>
+        <label>Nombre de tu empresa <input id="register-company" type="text" required autocomplete="organization"></label>
+        <button type="submit">Crear cuenta</button>
+      </form>
+    </div>
+  </section>
 
-      <nav class="tabs" id="tabs">
-        <button type="button" data-tab="documentos" class="active">Documentos</button>
-        <button type="button" data-tab="buscar">Buscar</button>
-        <button type="button" data-tab="preguntas">Preguntas</button>
-        <button type="button" data-tab="agentes">Agentes</button>
-        <button type="button" data-tab="actividad">Actividad</button>
+  <div id="app-panel" class="app" hidden>
+    <aside class="sidebar">
+      <div class="brand"><span class="logo">K</span> <span class="brand-name">KORVIA</span></div>
+      <nav id="tabs" aria-label="Secciones">
+        <button type="button" data-tab="documentos" class="active">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+          <span>Documentos</span>
+        </button>
+        <button type="button" data-tab="preguntas">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></svg>
+          <span>Preguntar</span>
+        </button>
+        <button type="button" data-tab="buscar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <span>Buscar</span>
+        </button>
+        <button type="button" data-tab="agentes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>
+          <span>Agentes</span>
+        </button>
+        <button type="button" data-tab="actividad">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+          <span>Actividad</span>
+        </button>
       </nav>
+      <div class="account">
+        <label><span>Empresa</span> <select id="tenant-select"></select></label>
+        <span id="role-label" class="badge"></span>
+        <div id="session" class="session"></div>
+      </div>
+    </aside>
 
-      <section id="tab-documentos" class="card tab">
-        <h2>Documentos</h2>
-        <div class="row">
-          <label>Área
-            <select id="space-select"></select>
-          </label>
-          <form id="space-form" class="form inline">
-            <input id="space-name" type="text" placeholder="Nueva área" required>
-            <button type="submit">Crear área</button>
+    <main>
+      <section id="tab-documentos" class="tab">
+        <header class="page-head">
+          <h2>Documentos</h2>
+          <p>La base de conocimiento de tu empresa, organizada por áreas.</p>
+        </header>
+        <div class="toolbar">
+          <label id="space-picker">Área <select id="space-select"></select></label>
+          <form id="space-form" class="inline">
+            <input id="space-name" type="text" placeholder="Nueva área" aria-label="Nombre del área nueva" required maxlength="200">
+            <button type="submit" class="ghost">Crear área</button>
           </form>
         </div>
-        <form id="upload-form" class="form">
-          <label>Subir archivo (PDF, Office, OpenDocument, texto, imágenes...)
-            <input id="upload-file" type="file" accept=".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.md,.txt,.log,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.rtf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp" required>
+        <form id="upload-form">
+          <label id="dropzone" class="dropzone">
+            <input id="upload-file" type="file" multiple accept=".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.md,.txt,.log,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.htm,.rtf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <span class="dropzone-text">
+              <strong id="dropzone-title">Arrastra archivos o haz clic para subirlos</strong>
+              <small>PDF, Word, Excel, PowerPoint, LibreOffice, texto e imágenes</small>
+            </span>
           </label>
-          <button type="submit">Subir documento</button>
         </form>
+        <div id="doc-tools" class="list-head" hidden>
+          <span id="doc-count" class="muted"></span>
+          <input id="doc-filter" type="search" placeholder="Filtrar por nombre" aria-label="Filtrar documentos por nombre">
+        </div>
         <div id="document-list" class="list"></div>
-        <div id="document-detail" class="detail"></div>
+        <dialog id="document-detail" aria-label="Texto del documento"></dialog>
       </section>
 
-      <section id="tab-buscar" class="card tab" hidden>
-        <h2>Buscar</h2>
-        <form id="search-form" class="form">
-          <label>¿Qué estás buscando?
-            <input id="search-query" type="text" placeholder="por ejemplo: filtro de mantenimiento" required>
-          </label>
-          <button type="submit">Buscar</button>
-        </form>
-        <div id="search-results" class="list"></div>
-      </section>
-
-      <section id="tab-preguntas" class="card tab" hidden>
-        <h2>Preguntar</h2>
-        <form id="ask-form" class="form">
-          <label>Tu pregunta
-            <input id="ask-question" type="text" placeholder="¿cada cuánto se cambia el filtro?" required>
-          </label>
+      <section id="tab-preguntas" class="tab" hidden>
+        <header class="page-head">
+          <h2>Preguntar</h2>
+          <p>Respondemos con tus documentos y te mostramos de dónde sale cada dato.</p>
+        </header>
+        <form id="ask-form" class="querybar">
+          <input id="ask-question" type="text" placeholder="Escribe tu pregunta" aria-label="Tu pregunta" required maxlength="1000">
           <button type="submit">Preguntar</button>
         </form>
-        <div id="ask-answer" class="result"></div>
+        <details id="ask-examples" class="card" open>
+          <summary>Preguntas de ejemplo</summary>
+          <p class="muted">Funcionan con los archivos de la carpeta <strong>ejemplos/documentos</strong>. Súbelos primero en Documentos.</p>
+          <div class="example-groups">
+            <div class="examples">
+              <span class="muted">Mantenimiento:</span>
+              <button type="button" data-example="¿Cada cuánto se cambia el filtro de aire?">¿Cada cuánto se cambia el filtro de aire?</button>
+              <button type="button" data-example="¿Cuál es la presión máxima de trabajo?">¿Cuál es la presión máxima de trabajo?</button>
+              <button type="button" data-example="¿Qué revisar si el compresor no arranca?">¿Qué revisar si el compresor no arranca?</button>
+              <button type="button" data-example="¿Quién reemplazó la banda de transmisión?">¿Quién reemplazó la banda de transmisión?</button>
+            </div>
+            <div class="examples">
+              <span class="muted">Seguridad:</span>
+              <button type="button" data-example="¿Cuál es el punto de encuentro en una evacuación?">¿Cuál es el punto de encuentro en una evacuación?</button>
+              <button type="button" data-example="¿Cuál es la extensión de la brigada de emergencia?">¿Cuál es la extensión de la brigada de emergencia?</button>
+              <button type="button" data-example="¿Qué se exige para trabajar en altura?">¿Qué se exige para trabajar en altura?</button>
+            </div>
+            <div class="examples">
+              <span class="muted">Compras y repuestos:</span>
+              <button type="button" data-example="¿Quién aprueba una compra de más de 10 millones?">¿Quién aprueba una compra de más de 10 millones?</button>
+              <button type="button" data-example="¿Cuántas existencias hay de rodamiento?">¿Cuántas existencias hay de rodamiento?</button>
+              <button type="button" data-example="¿Cuál es el plazo de entrega de Suministros Andinos?">¿Cuál es el plazo de entrega de Suministros Andinos?</button>
+            </div>
+            <div class="examples">
+              <span class="muted">Personal:</span>
+              <button type="button" data-example="¿Cuántos días de vacaciones tiene un trabajador?">¿Cuántos días de vacaciones tiene un trabajador?</button>
+              <button type="button" data-example="¿Cuál es el horario administrativo?">¿Cuál es el horario administrativo?</button>
+            </div>
+            <div class="examples">
+              <span class="muted">Con otras palabras (más difíciles):</span>
+              <button type="button" data-example="¿Dónde nos reunimos si hay un incendio?">¿Dónde nos reunimos si hay un incendio?</button>
+              <button type="button" data-example="La máquina suena muy duro, ¿qué hago?">La máquina suena muy duro, ¿qué hago?</button>
+            </div>
+            <div class="examples">
+              <span class="muted">No está en los documentos:</span>
+              <button type="button" data-example="¿Cuál es la clave del wifi?">¿Cuál es la clave del wifi?</button>
+              <button type="button" data-example="¿Cuál es el salario de un técnico?">¿Cuál es el salario de un técnico?</button>
+            </div>
+          </div>
+        </details>
+        <div id="ask-answer" class="list" aria-live="polite"></div>
       </section>
 
-      <section id="tab-agentes" class="card tab" hidden>
-        <h2>Agentes</h2>
-        <p>Un agente ejecuta varias preguntas y entrega un informe con fuentes.</p>
-        <form id="agent-form" class="form">
-          <label>Nombre <input id="agent-name" type="text" placeholder="Revisión mensual" required></label>
-          <label>Preguntas (una por línea)
-            <textarea id="agent-steps" rows="4" placeholder="¿qué mantenimientos hay?&#10;¿cuáles están atrasados?" required></textarea>
-          </label>
-          <button type="submit">Crear agente</button>
+      <section id="tab-buscar" class="tab" hidden>
+        <header class="page-head">
+          <h2>Buscar</h2>
+          <p>Encuentra los fragmentos relacionados, del más parecido al menos.</p>
+        </header>
+        <form id="search-form" class="querybar">
+          <input id="search-query" type="search" placeholder="Palabras que buscas" aria-label="Qué estás buscando" required maxlength="1000">
+          <button type="submit">Buscar</button>
         </form>
+        <div id="search-results" class="list" aria-live="polite"></div>
+      </section>
+
+      <section id="tab-agentes" class="tab" hidden>
+        <header class="page-head">
+          <h2>Agentes</h2>
+          <p>Revisiones repetitivas: varias preguntas seguidas y un informe con fuentes.</p>
+        </header>
+        <details id="agent-new" class="card">
+          <summary>Nuevo agente</summary>
+          <form id="agent-form" class="form">
+            <label>Nombre <input id="agent-name" type="text" placeholder="Revisión mensual" required maxlength="100"></label>
+            <label>Preguntas (una por línea, máximo 10)
+              <textarea id="agent-steps" rows="4" placeholder="¿Qué mantenimientos hay?&#10;¿Quién los revisa?" required></textarea>
+            </label>
+            <button type="submit">Crear agente</button>
+          </form>
+        </details>
         <div id="agent-list" class="list"></div>
-        <div id="agent-result" class="result"></div>
+        <div id="agent-result" class="list" aria-live="polite"></div>
       </section>
 
-      <section id="tab-actividad" class="card tab" hidden>
-        <h2>Actividad reciente</h2>
-        <div id="audit-list" class="list"></div>
+      <section id="tab-actividad" class="tab" hidden>
+        <header class="page-head">
+          <h2>Actividad</h2>
+          <p>Registro de lo que se ha hecho en la empresa.</p>
+        </header>
+        <div id="audit-list" class="timeline"></div>
       </section>
-    </section>
+    </main>
+  </div>
 
-    <div id="mensaje" class="mensaje" role="status" aria-live="polite"></div>
-  </main>
+  <div id="mensaje" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>

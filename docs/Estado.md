@@ -108,6 +108,24 @@ Corregido, con pruebas en `backend/tests/test_robustez.py`:
 
 Sin probar: PostgreSQL y OCR (este PC no tiene Docker ni Tesseract). Del SQL de PostgreSQL solo se revisó el texto generado.
 
+## Rediseño de la web (2026-12-07)
+
+- Estilo de herramienta empresarial: azul oscuro y verde azulado, claro u oscuro según el equipo. Colores en las variables al inicio de `styles.css`.
+- Menú: lateral desde 1024 px, arriba en tableta, abajo en celular.
+- Las fuentes se muestran como citas (archivo, versión, página o línea) con las palabras resaltadas. Colores por tipo de archivo y filtro por nombre.
+- Subir varios archivos arrastrando; deshacer al ocultar; el miembro no ve crear agentes; hora local.
+- La web se sirve con `Cache-Control: no-cache` para no mezclar archivos viejos.
+- Probado: 108 pruebas y revisión automática sin elementos encimados en 360, 390, 768, 1024, 1366 y 1920 px, claro y oscuro. Falta probarlo con una cuenta de miembro y en un celular real.
+## Evaluación (2026-12-07)
+
+`ejemplos/documentos` (inventados) y `ejemplos/evaluar.py`. Con `local-hash` + `extractive`:
+
+- Mismas palabras: 10/10 encuentra el dato, 9/10 lo pone primero.
+- Sinónimos: 0/5.
+- Preguntas sin respuesta: solo 2/5 dice que no sabe (basta una palabra en común para citar texto).
+
+Para mejorar los dos últimos hace falta un proveedor semántico y de chat; no ajustar el código a estas preguntas.
+
 ## Proveedores
 
 Por defecto todo funciona sin red:

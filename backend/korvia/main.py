@@ -82,6 +82,7 @@ MAX_UPLOAD_BYTES = int(os.getenv("KORVIA_MAX_UPLOAD_BYTES", "25000000"))
 MIN_ANSWER_SCORE = float(os.getenv("KORVIA_MIN_ANSWER_SCORE", "0.05"))
 SYNC_ROOT = os.getenv("KORVIA_SYNC_ROOT", "").strip()
 WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_HEADERS = {"Cache-Control": "no-cache"}
 VALID_ROLES = {ROLE_ADMIN, ROLE_MEMBER}
 VALID_METADATA_VALUES = (str, int, float, bool, type(None))
 
@@ -619,17 +620,17 @@ def health() -> dict[str, str]:
 
 @app.get("/", include_in_schema=False)
 def web_index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
+    return FileResponse(WEB_DIR / "index.html", headers=WEB_HEADERS)
 
 
 @app.get("/app.js", include_in_schema=False)
 def web_script() -> FileResponse:
-    return FileResponse(WEB_DIR / "app.js", media_type="application/javascript")
+    return FileResponse(WEB_DIR / "app.js", media_type="application/javascript", headers=WEB_HEADERS)
 
 
 @app.get("/styles.css", include_in_schema=False)
 def web_styles() -> FileResponse:
-    return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
+    return FileResponse(WEB_DIR / "styles.css", media_type="text/css", headers=WEB_HEADERS)
 
 
 @app.post("/api/auth/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
