@@ -91,10 +91,10 @@ def test_la_sincronizacion_tambien_queda_registrada(auth_client, tmp_path, monke
     space = auth_client.post(
         f"/api/tenants/{tenant_id}/spaces", json={"name": "General"}
     ).json()
-    folder = tmp_path / "entrada"
+    folder = tmp_path / tenant_id
     folder.mkdir()
     (folder / "manual.pdf").write_bytes(make_pdf("Filtro del taller."))
-    monkeypatch.setattr(main_module, "SYNC_ROOT", str(folder))
+    monkeypatch.setattr(main_module, "SYNC_ROOT", str(tmp_path))
 
     auth_client.post(f"/api/tenants/{tenant_id}/spaces/{space['id']}/sync")
     events = auth_client.get(f"/api/tenants/{tenant_id}/audit").json()

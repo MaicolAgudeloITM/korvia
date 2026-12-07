@@ -176,7 +176,6 @@ class DocumentVersion(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_version_tenant_id"),
         UniqueConstraint("document_id", "version_number", name="uq_version_document_number"),
-        UniqueConstraint("document_id", "content_sha256", name="uq_version_document_hash"),
         ForeignKeyConstraint(
             ["tenant_id", "document_id"],
             ["documents.tenant_id", "documents.id"],

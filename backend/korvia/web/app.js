@@ -70,6 +70,8 @@ async function api(path, options = {}) {
   const response = await fetch(path, { ...options, headers });
   const data = response.status === 204 ? null : await response.json().catch(() => ({}));
   if (!response.ok) {
+    // Sesión vencida: volver a la pantalla de entrada.
+    if (response.status === 401 && headers.Authorization) showLogin();
     throw new Error(detailText(data && data.detail) || `No se pudo completar la acción (${response.status}).`);
   }
   return data;
@@ -81,6 +83,39 @@ async function run(action) {
   } catch (error) {
     notify(error.message, true);
   }
+}
+
+// Desactiva el botón mientras trabaja, para no enviar dos veces (el OCR puede tardar).
+async function submit(form, action) {
+  const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Un momento…";
+  try {
+    await run(action);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+// Borra lo que quedó en pantalla de otra empresa u otra persona.
+function clearResults() {
+  ["document-list", "document-detail", "search-results", "ask-answer", "agent-list", "agent-result", "audit-list"]
+    .forEach((id) => clear($(id)));
+  ["search-query", "ask-question"].forEach((id) => { $(id).value = ""; });
+  switchTab("documentos");
+}
+
+function showLogin() {
+  state.token = "";
+  state.me = null;
+  localStorage.removeItem("korvia_token");
+  clearResults();
+  clear($("session"));
+  $("app-panel").hidden = true;
+  $("login-panel").hidden = false;
 }
 
 const tenantPath = () => `/api/tenants/${encodeURIComponent(state.tenantId)}`;
@@ -131,12 +166,7 @@ async function loadMe() {
 
 async function logout() {
   await api("/api/auth/logout", { method: "POST" });
-  state.token = "";
-  state.me = null;
-  localStorage.removeItem("korvia_token");
-  $("app-panel").hidden = true;
-  $("login-panel").hidden = false;
-  clear($("session"));
+  showLogin();
   notify("Sesión cerrada.");
 }
 
@@ -236,11 +266,12 @@ async function askQuestion(question) {
   const box = $("ask-answer");
   clear(box);
   add(box, "h3", "Respuesta");
-  add(box, "p", answer.answer);
+  add(box, "p", answer.answer, "answer");
   if (answer.sources.length) {
     add(box, "h4", "Fuentes");
     answer.sources.forEach((source) => {
-      add(box, "p", `[${source.number}] ${source.filename} · versión ${source.version}`, "muted");
+      const places = (source.locations || []).slice(0, 3).join(", ");
+      add(box, "p", `[${source.number}] ${source.filename} · versión ${source.version} · ${places}`, "muted");
     });
   }
 }
@@ -310,7 +341,7 @@ function switchTab(name) {
 
 $("login-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  run(async () => {
+  submit(event.target, async () => {
     const data = await api("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email: $("login-email").value, password: $("login-password").value }),
@@ -325,7 +356,7 @@ $("login-form").addEventListener("submit", (event) => {
 
 $("register-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  run(async () => {
+  submit(event.target, async () => {
     const data = await api("/api/auth/register", {
       method: "POST",
       body: JSON.stringify({
@@ -344,6 +375,7 @@ $("register-form").addEventListener("submit", (event) => {
 
 $("tenant-select").addEventListener("change", () => run(async () => {
   state.tenantId = $("tenant-select").value;
+  clearResults();
   setRole();
   await loadSpaces();
   if (canWrite()) await loadAudit();
@@ -358,7 +390,7 @@ $("space-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const name = $("space-name").value.trim();
   if (!name) return;
-  run(async () => {
+  submit(event.target, async () => {
     await api(`${tenantPath()}/spaces`, { method: "POST", body: JSON.stringify({ name }) });
     $("space-name").value = "";
     notify("Área creada.");
@@ -376,7 +408,7 @@ $("upload-form").addEventListener("submit", (event) => {
   }
   const body = new FormData();
   body.append("file", file);
-  run(async () => {
+  submit(event.target, async () => {
     const document = await api(`${spacePath()}/documents`, { method: "POST", body });
     notify(`Guardado: ${document.filename} (versión ${document.version}).`);
     $("upload-file").value = "";
@@ -386,12 +418,12 @@ $("upload-form").addEventListener("submit", (event) => {
 
 $("search-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  run(() => searchDocuments($("search-query").value.trim()));
+  submit(event.target, () => searchDocuments($("search-query").value.trim()));
 });
 
 $("ask-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  run(() => askQuestion($("ask-question").value.trim()));
+  submit(event.target, () => askQuestion($("ask-question").value.trim()));
 });
 
 $("agent-form").addEventListener("submit", (event) => {
@@ -401,7 +433,7 @@ $("agent-form").addEventListener("submit", (event) => {
     notify("Escribe al menos una pregunta.", true);
     return;
   }
-  run(async () => {
+  submit(event.target, async () => {
     await api(`${tenantPath()}/agents`, {
       method: "POST",
       body: JSON.stringify({ name: $("agent-name").value.trim(), steps }),
@@ -414,15 +446,15 @@ $("agent-form").addEventListener("submit", (event) => {
 });
 
 document.querySelectorAll("#tabs button").forEach((button) => {
-  button.addEventListener("click", () => switchTab(button.dataset.tab));
+  button.addEventListener("click", () => {
+    switchTab(button.dataset.tab);
+    if (button.dataset.tab === "actividad") run(loadAudit);
+  });
 });
 
 if (state.token) {
   loadMe().catch((error) => {
     notify(error.message, true);
-    state.token = "";
-    localStorage.removeItem("korvia_token");
-    $("app-panel").hidden = true;
-    $("login-panel").hidden = false;
+    showLogin();
   });
 }

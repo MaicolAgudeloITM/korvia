@@ -13,12 +13,29 @@ import json
 import math
 import os
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from typing import Protocol
 
 
 EMBEDDING_DIM = 384
+BATCH_SIZE = 64
+
+# Palabras muy comunes: coincidir en ellas no significa que el texto tenga relación.
+STOPWORDS = frozenset(
+    """
+    al algo ante antes asi aun cada como con contra cual cuales cuando cuanto de del desde
+    donde dos el ella ellas ellos en entre era eran es esa esas ese eso esos esta estan estas
+    este esto estos fue fueron ha han hace hacer hacia hasta hay la las le les lo los mas me
+    mi mis muy ni no nos o otra otras otro otros para pero poco por porque que quien quienes
+    se segun ser si sin sobre son su sus tambien tanto te tiene tienen todo todos tu tus un
+    una unas uno unos ya yo
+    an and are as at be been but by can do does for from has have how if in into is it its
+    not of on or that the their there these they this to was were what when where which who
+    why will with you your
+    """.split()
+)
 
 
 class EmbeddingError(RuntimeError):
@@ -30,6 +47,8 @@ class EmbeddingProvider(Protocol):
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
+    def is_related(self, query: str, text: str) -> bool: ...
+
 
 class LocalHashEmbeddingProvider:
     """Embedding determinista basado en hash de palabras; solo para desarrollo."""
@@ -38,6 +57,11 @@ class LocalHashEmbeddingProvider:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [_embed_one(text) for text in texts]
+
+    def is_related(self, query: str, text: str) -> bool:
+        # Dos palabras distintas pueden caer en la misma posición del vector:
+        # se exige al menos una palabra en común para no citar texto ajeno.
+        return not set(_tokens(query)).isdisjoint(_tokens(text))
 
 
 class OpenAIEmbeddingProvider:
@@ -50,9 +74,17 @@ class OpenAIEmbeddingProvider:
         self._model = model
         self._url = base_url.rstrip("/") + "/embeddings"
 
+    def is_related(self, query: str, text: str) -> bool:
+        return True  # Un modelo semántico relaciona textos sin palabras en común.
+
     def embed(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
+        # Los documentos grandes se envían por tandas para no superar el límite del proveedor.
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), BATCH_SIZE):
+            vectors.extend(self._embed_batch(texts[start : start + BATCH_SIZE]))
+        return vectors
+
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         payload = json.dumps(
             {
                 "model": self._model,
@@ -74,7 +106,7 @@ class OpenAIEmbeddingProvider:
                 body = json.load(response)
             items = sorted(body["data"], key=lambda item: item["index"])
             vectors = [item["embedding"] for item in items]
-        except (urllib.error.URLError, urllib.error.HTTPError, KeyError, ValueError, TimeoutError) as exc:
+        except (OSError, KeyError, ValueError) as exc:
             raise EmbeddingError(f"No pude obtener embeddings del proveedor: {exc}") from exc
 
         if len(vectors) != len(texts):
@@ -99,11 +131,24 @@ def get_provider() -> EmbeddingProvider:
     raise EmbeddingError(f"Proveedor de embeddings desconocido: {selected}")
 
 
+def _tokens(text: str) -> list[str]:
+    """Palabras sin tildes, sin palabras comunes y sin diferencia entre singular y plural."""
+    plain = unicodedata.normalize("NFKD", text.lower())
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    tokens: list[str] = []
+    for token in re.findall(r"\w+", plain):
+        if token in STOPWORDS or (len(token) < 2 and not token.isdigit()):
+            continue
+        for ending in ("s", "e"):
+            if len(token) > 3 and token.endswith(ending):
+                token = token[:-1]
+        tokens.append(token)
+    return tokens
+
+
 def _embed_one(text: str) -> list[float]:
     vector = [0.0] * EMBEDDING_DIM
-    for token in re.findall(r"\w+", text.lower()):
-        if len(token) < 2:
-            continue
+    for token in _tokens(text):
         digest = hashlib.sha256(token.encode("utf-8")).digest()
         index = int.from_bytes(digest[:4], "big") % EMBEDDING_DIM
         vector[index] += 1.0 if digest[4] & 1 else -1.0

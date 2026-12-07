@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from korvia.chat import ChatError, ChatSource, NO_EVIDENCE_ANSWER, get_chat_provider
 from korvia.auth import (
@@ -151,7 +151,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="KORVIA — prototipo local",
     description="Extrae y versiona documentos empresariales con acceso controlado.",
-    version="0.9.0",
+    version="0.9.1",
     lifespan=lifespan,
 )
 
@@ -363,6 +363,7 @@ class AnswerSourceResponse(BaseModel):
     version: int
     position: int
     score: float
+    locations: list[str] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):
@@ -644,13 +645,12 @@ def register(payload: RegisterRequest, db: Session = Depends(get_session)) -> Re
     tenant = Tenant(name=company_name)
     user = User(email=email, password_hash=hash_password(payload.password))
     db.add_all([tenant, user])
+    # Todo se confirma junto al final: no pueden quedar usuarios sin empresa.
     try:
-        db.commit()
+        db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Ya existe un usuario con ese correo.") from exc
-    db.refresh(tenant)
-    db.refresh(user)
 
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
@@ -730,8 +730,7 @@ def create_tenant(
         raise HTTPException(status_code=422, detail="El nombre de la empresa no puede estar vacío.")
     tenant = Tenant(name=name)
     db.add(tenant)
-    db.commit()
-    db.refresh(tenant)
+    db.flush()
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
         db, user, tenant.id, "crear_empresa", target_type="empresa", target_id=tenant.id,
@@ -1024,6 +1023,12 @@ def list_documents(
             Document.deleted_at.is_(None),
         )
         .order_by(Document.created_at.desc())
+        # Carga todo en pocas consultas y sin los vectores, que la lista no usa.
+        .options(
+            selectinload(Document.versions)
+            .selectinload(DocumentVersion.chunks)
+            .defer(DocumentChunk.embedding)
+        )
     ).all()
     return DocumentListResponse(documents=[_document_summary(document) for document in documents])
 
@@ -1182,12 +1187,13 @@ def get_version(
 @app.post("/api/tenants/{tenant_id}/search/reindex", response_model=ReindexResponse)
 def reindex_embeddings(
     tenant_id: str,
+    todo: bool = Query(default=False, description="Rehace también los vectores que ya existen."),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> ReindexResponse:
     require_owner_access(db, user, tenant_id)
     max_version = current_version_number()
-    pending = db.scalars(
+    statement = (
         select(DocumentChunk)
         .join(
             DocumentVersion,
@@ -1206,10 +1212,12 @@ def reindex_embeddings(
         .where(
             Document.tenant_id == tenant_id,
             Document.deleted_at.is_(None),
-            DocumentChunk.embedding.is_(None),
             DocumentVersion.version_number == max_version,
         )
-    ).all()
+    )
+    if not todo:
+        statement = statement.where(DocumentChunk.embedding.is_(None))
+    pending = db.scalars(statement).all()
 
     try:
         provider = get_provider()
@@ -1231,6 +1239,37 @@ def reindex_embeddings(
     return ReindexResponse(embedded_chunks=embedded, provider=provider.name)
 
 
+def _relevant_matches(
+    db: Session,
+    tenant_id: str,
+    query: str,
+    top_k: int,
+    *,
+    space_id: str | None,
+    metadata_filters: dict[str, str | int | float | bool],
+):
+    """Fragmentos con relación suficiente; lo usan la búsqueda y las preguntas."""
+    try:
+        provider = get_provider()
+        query_vector = provider.embed([query])[0]
+    except EmbeddingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    matches = find_similar_chunks(
+        db,
+        tenant_id,
+        query_vector,
+        top_k,
+        space_id=space_id,
+        metadata_filters=metadata_filters,
+    )
+    return provider.name, [
+        match
+        for match in matches
+        if match[3] >= MIN_ANSWER_SCORE and provider.is_related(query, match[0].text)
+    ]
+
+
 @app.post("/api/tenants/{tenant_id}/search", response_model=SearchResponse)
 def search_documents(
     tenant_id: str,
@@ -1241,26 +1280,16 @@ def search_documents(
     require_read_access(db, user, tenant_id)
     _require_optional_space(db, tenant_id, payload.space_id)
 
-    try:
-        provider = get_provider()
-        query_vector = provider.embed([payload.query])[0]
-    except EmbeddingError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    matches = [
-        match
-        for match in find_similar_chunks(
-            db,
-            tenant_id,
-            query_vector,
-            payload.top_k,
-            space_id=payload.space_id,
-            metadata_filters=payload.metadata_filters,
-        )
-        if match[3] >= MIN_ANSWER_SCORE
-    ]
+    provider_name, matches = _relevant_matches(
+        db,
+        tenant_id,
+        payload.query,
+        payload.top_k,
+        space_id=payload.space_id,
+        metadata_filters=payload.metadata_filters,
+    )
     return SearchResponse(
-        provider=provider.name,
+        provider=provider_name,
         results=[
             SearchResult(
                 document_id=document.id,
@@ -1287,23 +1316,14 @@ def _answer_question(
     metadata_filters: dict[str, str | int | float | bool] | None = None,
 ) -> AskResponse:
     """Busca evidencia y responde. El permiso ya lo comprobó quien llama."""
-    try:
-        query_vector = get_provider().embed([question])[0]
-    except EmbeddingError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    matches = [
-        match
-        for match in find_similar_chunks(
-            db,
-            tenant_id,
-            query_vector,
-            top_k,
-            space_id=space_id,
-            metadata_filters=metadata_filters or {},
-        )
-        if match[3] >= MIN_ANSWER_SCORE
-    ]
+    _, matches = _relevant_matches(
+        db,
+        tenant_id,
+        question,
+        top_k,
+        space_id=space_id,
+        metadata_filters=metadata_filters or {},
+    )
 
     sources: list[AnswerSourceResponse] = []
     chat_sources: list[ChatSource] = []
@@ -1318,6 +1338,7 @@ def _answer_question(
                 version=version.version_number,
                 position=chunk.position,
                 score=rounded,
+                locations=list(chunk.sources),
             )
         )
         chat_sources.append(
@@ -1330,11 +1351,13 @@ def _answer_question(
                 score=rounded,
             )
         )
+        places = chunk.sources
+        if len(places) > 3:
+            places = [f"de {places[0]} a {places[-1]}"]
         context_lines.append(
             f"[{number}] {chunk.text}\n"
-            f"    Documento: {version.filename} (id: {document.id}), "
-            f"versión {version.version_number}, posición {chunk.position}, "
-            f"similitud {score:.3f}"
+            f"    Fuente: {version.filename}, versión {version.version_number}, "
+            f"{', '.join(places)}"
         )
     context = "\n\n".join(context_lines)
 
@@ -1601,17 +1624,24 @@ def sync_space(
             status_code=503,
             detail="No hay carpeta de sincronización. Configura KORVIA_SYNC_ROOT.",
         )
+    # Cada empresa solo puede leer su propia subcarpeta (nombrada con su id).
+    folder = Path(SYNC_ROOT) / tenant_id
     try:
-        files, oversized = collect_source_files(
-            Path(SYNC_ROOT), MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS
-        )
+        files, oversized = collect_source_files(folder, MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS)
     except SyncError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Crea la carpeta '{tenant_id}' dentro de la carpeta de sincronización "
+                "y pon ahí los archivos."
+            ),
+        ) from exc
 
     started_at = utc_now()
     created = updated = unchanged = removed = 0
     errors = [f"{path}: el archivo supera el límite permitido." for path in oversized]
-    seen: set[str] = set()
+    # Un archivo demasiado grande sigue existiendo: no se oculta su versión vigente.
+    seen: set[str] = set(oversized)
     records = {
         record.relative_path: record
         for record in db.scalars(
@@ -1735,7 +1765,7 @@ def sync_status(
 
 
 @app.post("/api/documents/inspect", response_model=DocumentInspectionResponse)
-async def inspect_document(
+def inspect_document(
     file: UploadFile = File(...), _: User = Depends(get_current_user)
 ) -> DocumentInspectionResponse:
     filename = file.filename or "documento"
@@ -1744,7 +1774,7 @@ async def inspect_document(
         allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
         raise HTTPException(status_code=415, detail=f"Formato no soportado. Usa: {allowed}.")
 
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         limit_mb = MAX_UPLOAD_BYTES / 1_000_000
         raise HTTPException(

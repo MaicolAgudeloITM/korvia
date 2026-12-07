@@ -41,7 +41,8 @@ def _login_key(email: str, client_host: str | None) -> tuple[str, str]:
 def check_login_attempt(email: str, client_host: str | None) -> None:
     """Bloquea temporalmente tras demasiados intentos fallidos."""
     now = time.monotonic()
-    attempts = _login_failures[_login_key(email, client_host)]
+    # .get no crea entradas nuevas: así la memoria no crece con cada correo consultado.
+    attempts = _login_failures.get(_login_key(email, client_host), deque())
     while attempts and now - attempts[0] > LOGIN_WINDOW_SECONDS:
         attempts.popleft()
     if len(attempts) >= LOGIN_MAX_FAILURES:

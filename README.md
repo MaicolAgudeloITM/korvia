@@ -37,7 +37,7 @@ Las citas señalan página, fila, línea, diapositiva o imagen según el formato
 - **Subir documentos.** Si subes otro con el mismo nombre, se guarda como una versión nueva.
 - **Buscar.** `POST /api/tenants/{tenant_id}/search` con `{"query":"texto a buscar"}`. No muestra fragmentos sin relación.
 - **Preguntar.** La respuesta trae citas `[1]`, `[2]` con el archivo de origen. Si no hay información, dice que no encontró nada.
-- **Sincronizar una carpeta.** Deja tus archivos en `data/entrada` y llama a `POST /api/tenants/{tenant_id}/spaces/{space_id}/sync`. Los cambios se aplican cuando ejecutas esa orden.
+- **Sincronizar una carpeta.** Cada empresa tiene su carpeta: `data/entrada/{tenant_id}` (el `tenant_id` sale en `GET /api/auth/me`). Deja ahí tus archivos y llama a `POST /api/tenants/{tenant_id}/spaces/{space_id}/sync`. Los cambios se aplican cuando ejecutas esa orden.
 - **Usar un agente.** Varias preguntas ejecutadas en orden que entregan un informe con fuentes.
 - **Ver la actividad.** `GET /api/tenants/{tenant_id}/audit` muestra quién hizo cada acción. Solo dueño o administrador.
 - **Invitar personas.** `POST /api/tenants/{tenant_id}/members`. Dueño y administrador pueden subir archivos y crear agentes; los miembros pueden preguntar y ejecutarlos. En la web, el miembro ve “Miembro · puede preguntar y ejecutar agentes” y no ve crear áreas ni subir archivos.
@@ -65,6 +65,10 @@ Crea un archivo `.env` junto a `compose.yaml` si quieres cambiar algo. Ese archi
 - `KORVIA_LOGIN_WINDOW_SECONDS`: tiempo en segundos para contar esos intentos (900 = 15 minutos).
 
 Sin esas opciones KORVIA funciona igual, pero la búsqueda es básica y las respuestas solo muestran los fragmentos encontrados.
+
+## Después de actualizar
+
+Si ya tenías documentos, rehaz la búsqueda con `POST /api/tenants/{tenant_id}/search/reindex?todo=true` (solo el dueño). Haz lo mismo si cambias de proveedor de embeddings.
 
 ## Pruebas
 

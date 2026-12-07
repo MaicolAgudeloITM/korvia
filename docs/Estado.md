@@ -1,6 +1,6 @@
 # KORVIA — memoria del proyecto
 
-Última actualización: 2026-11-24.
+Última actualización: 2026-12-07.
 
 Este archivo es el punto de partida al volver al proyecto. Aquí está lo importante acordado, construido y pendiente. `docs/Contexto.md` tiene la visión general; este archivo tiene el estado real.
 
@@ -45,7 +45,7 @@ cd D:\Korvia
 python -m pytest -q
 ```
 
-Último resultado: **99 pruebas pasan**.
+Último resultado: **108 pruebas pasan** (2026-12-07). Las rutas `D:\Korvia` son de otro PC; usa la carpeta donde clonaste.
 
 Comandos útiles:
 
@@ -58,7 +58,7 @@ docker compose down -v       # WARNING: borra la base de Docker
 
 ## Estado actual
 
-La API está en versión `0.9.0`. La cabeza de migraciones es `cadcbf46d947`. No hay cambios de esquema pendientes.
+La API está en versión `0.9.1`. La cabeza de migraciones es `a1f3c9d27b54`. No hay cambios de esquema pendientes.
 
 Cadena de migraciones:
 
@@ -69,6 +69,7 @@ Cadena de migraciones:
 5. `cafa2f6fd877` — sincronización de carpetas.
 6. `0fc417d9bc36` — agentes e historial de ejecución.
 7. `cadcbf46d947` — registro de auditoría.
+8. `a1f3c9d27b54` — una versión puede repetir el contenido de otra anterior.
 
 Lo que ya funciona:
 
@@ -83,13 +84,29 @@ Lo que ya funciona:
 - **Metadata y borrado:** metadata libre; borrado lógico con restauración.
 - **Búsqueda:** por similitud, con filtros de espacio y metadata; reindexado para dueño.
 - **Respuestas (RAG):** `POST /ask` devuelve respuesta, fuentes citadas `[1]`, `[2]` y aviso cuando no hay evidencia.
-- **Sincronización:** `POST .../sync` revisa `data/entrada`; crea, actualiza u oculta documentos. `GET .../sync` muestra el estado. Es manual, no automática.
+- **Sincronización:** `POST .../sync` revisa solo `data/entrada/{tenant_id}` (una carpeta por empresa); crea, actualiza u oculta documentos. `GET .../sync` muestra el estado. Es manual, no automática.
 - **Agentes:** lista de preguntas que se ejecutan en orden y entregan un informe con fuentes. Historial con quién ejecutó y resultado.
 - **Auditoría:** `GET .../audit` para dueño/admin con acciones importantes.
 - **Seguridad básica:** límite de 5 intentos fallidos de login en 15 minutos y cabeceras de seguridad. El límite es solo en memoria.
 - **Interfaz web:** página en `/` con create account, login, áreas, documentos, búsqueda, preguntas, agentes y actividad. El selector de archivos acepta todos los formatos. HTML/JS/CSS puro, sin Internet ni build. El token se guarda en `localStorage`.
 - **Correcciones de uso:** el HTML de una sola línea ya extrae texto sin scripts ni estilos y conserva `línea N`. El miembro ve “Miembro · puede preguntar y ejecutar agentes”: no ve crear área ni subir archivo, pero sí “Ejecutar”. El selector de áreas ya no ofrece “Todas las áreas”. Los errores 422 salen en español y la web convierte `detail` en texto.
 - **Búsqueda y auditoría:** `/search` aplica `KORVIA_MIN_ANSWER_SCORE` igual que `/ask`, así que no muestra fragmentos sin relación. Crear espacio y crear agente guardan `target_id` en la auditoría.
+
+## Revisión del 2026-12-07
+
+Corregido, con pruebas en `backend/tests/test_robustez.py`:
+
+- Volver a subir (o sincronizar) un contenido anterior rompía el servidor.
+- Un archivo que superaba el límite al sincronizar ocultaba su versión vigente.
+- Búsqueda local: ignora tildes, plurales y palabras comunes, y exige una palabra en común.
+- Respuestas: muestran página o línea (`locations`) y ya no muestran identificadores internos.
+- `POST .../search/reindex?todo=true` rehace todos los vectores. **Usarlo tras actualizar o cambiar de proveedor de embeddings.**
+- RTF conserva tildes y párrafos; `.txt` y `.log` ya no pierden texto tras `<!--`.
+- Web: al salir o cambiar de empresa se borra lo anterior; sesión vencida vuelve a entrar; botones bloqueados mientras trabajan.
+- Cada empresa sincroniza solo su subcarpeta. Quien tenga archivos sueltos en `data/entrada` debe moverlos a `data/entrada/{tenant_id}`.
+- Registro en una sola transacción, lista de documentos más ligera, `inspect` ya no bloquea el servidor, embeddings externos por tandas.
+
+Sin probar: PostgreSQL y OCR (este PC no tiene Docker ni Tesseract). Del SQL de PostgreSQL solo se revisó el texto generado.
 
 ## Proveedores
 
@@ -161,6 +178,7 @@ Las migraciones funcionaban en SQLite pero fallaban en PostgreSQL. Faltaban regl
 Se corrigieron ambas migraciones y los modelos. Se añadió la prueba `test_las_claves_foraneas_compuestas_tienen_columnas_unicas` para detectarlo antes. Si existe una base antigua creada antes de `f7ccc32`, conviene recrearla con `docker compose down -v`.
 
 ## Pendiente
+
 
 - Sincronización automática con programador y conectores reales (SharePoint, bases de datos).
 - Agentes con pasos elegidos por un modelo y herramientas reales, con confirmación para acciones sensibles.

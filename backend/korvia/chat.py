@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import Protocol, Sequence
@@ -94,14 +93,7 @@ class OpenAIChatProvider:
             with urllib.request.urlopen(request, timeout=60) as response:
                 body = json.load(response)
             answer = body["choices"][0]["message"]["content"].strip()
-        except (
-            urllib.error.URLError,
-            urllib.error.HTTPError,
-            KeyError,
-            IndexError,
-            ValueError,
-            TimeoutError,
-        ) as exc:
+        except (OSError, KeyError, IndexError, TypeError, AttributeError, ValueError) as exc:
             raise ChatError(f"No pude obtener una respuesta del proveedor: {exc}") from exc
         if not answer:
             raise ChatError("El proveedor devolvió una respuesta vacía.")
