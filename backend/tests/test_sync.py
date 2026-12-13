@@ -23,10 +23,12 @@ def create_space(auth_client) -> tuple[str, str]:
 
 
 @pytest.fixture
-def sync_folder(tmp_path, monkeypatch) -> Path:
-    folder = tmp_path / "origen"
-    folder.mkdir()
-    monkeypatch.setattr(main_module, "SYNC_ROOT", str(folder))
+def sync_folder(auth_client, tmp_path, monkeypatch) -> Path:
+    root = tmp_path / "origen"
+    tenant_id = auth_client.get("/api/auth/me").json()["memberships"][0]["tenant_id"]
+    folder = root / tenant_id
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(main_module, "SYNC_ROOT", str(root))
     return folder
 
 
@@ -200,3 +202,31 @@ def test_sin_carpeta_configurada_devuelve_503(auth_client, sync_folder, monkeypa
 
     assert response.status_code == 503
     assert "KORVIA_SYNC_ROOT" in response.json()["detail"]
+
+
+def test_una_empresa_no_puede_importar_los_archivos_de_otra(
+    auth_client, client, sync_folder
+) -> None:
+    write_pdf(sync_folder, "secreto.pdf", "Dato privado de la primera empresa.")
+    (sync_folder.parent / "suelto.pdf").write_bytes(make_pdf("Archivo fuera de las carpetas."))
+
+    other = client.post(
+        "/api/auth/register",
+        json={
+            "email": "otra@ejemplo.com",
+            "password": "clave-otra-123",
+            "company_name": "Otra empresa",
+        },
+    ).json()
+    headers = {"Authorization": f"Bearer {other['token']}"}
+    tenant_id = other["tenant"]["id"]
+    space = client.post(
+        f"/api/tenants/{tenant_id}/spaces", json={"name": "General"}, headers=headers
+    ).json()
+    url = f"/api/tenants/{tenant_id}/spaces/{space['id']}"
+
+    response = client.post(f"{url}/sync", headers=headers)
+
+    assert response.status_code == 503
+    assert tenant_id in response.json()["detail"]
+    assert client.get(f"{url}/documents", headers=headers).json()["documents"] == []

@@ -38,7 +38,7 @@ $env:KORVIA_EMBEDDING_PROVIDER = "local-model"
 python -m uvicorn korvia.main:app
 ```
 
-Al cambiar de modo, reindexa los documentos desde `/docs` (`search/reindex`). Todavía no está incluido en Docker.
+Al cambiar de modo, rehaz la búsqueda desde `/docs` (`search/reindex?todo=true`). Todavía no está incluido en Docker.
 
 ## Primeros pasos
 
@@ -56,6 +56,10 @@ Al cambiar de modo, reindexa los documentos desde `/docs` (`search/reindex`). To
 
 Si subes un archivo con el mismo nombre, queda como versión nueva.
 
+## Probar y evaluar
+
+`python ejemplos/evaluar.py` mide cuántas preguntas acierta con los documentos inventados de `ejemplos/documentos`.
+
 ## Quién puede hacer qué
 
 | Rol | Puede |
@@ -69,7 +73,7 @@ En **Usuarios** se agregan personas. Si el correo es nuevo, Korvia muestra una c
 
 Solo el superusuario ve **Actividad**. Cada persona cambia su nombre y contraseña en **Mi cuenta**.
 
-Sincronizar la carpeta `data/entrada` y reindexar solo se hacen desde **http://127.0.0.1:8000/docs**.
+Cada dependencia sincroniza solo su carpeta, `data/entrada/{tenant_id}`. Sincronizar y reindexar solo se hacen desde **http://127.0.0.1:8000/docs**.
 
 ## Opciones
 
@@ -82,6 +86,10 @@ Van en un archivo `.env` junto a `compose.yaml`. No se sube a Git.
 | `KORVIA_MAX_UPLOAD_BYTES` | Tamaño máximo por archivo (25 MB) |
 
 Las dos primeras envían información a un servicio externo: pide autorización antes.
+
+## Después de actualizar
+
+Si ya tenías documentos, rehaz la búsqueda con `POST /api/tenants/{tenant_id}/search/reindex?todo=true` (solo el dueño). Haz lo mismo si cambias de proveedor de embeddings.
 
 ## Pruebas
 

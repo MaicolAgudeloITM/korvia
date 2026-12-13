@@ -165,6 +165,10 @@ async function api(path, options = {}) {
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
   const response = await fetch(path, { ...options, headers });
   const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (response.status === 401 && state.token && path !== "/api/auth/logout") {
+    endSession();
+    throw new Error("Tu sesión venció. Vuelve a entrar.");
+  }
   if (!response.ok) {
     throw new Error(detailText(data && data.detail) || `No se pudo completar la acción (${response.status}).`);
   }
@@ -386,6 +390,11 @@ function askPassword(forced) {
 
 async function logout() {
   await api("/api/auth/logout", { method: "POST" });
+  endSession();
+  notify("Sesión cerrada.");
+}
+
+function endSession() {
   state.token = "";
   state.me = null;
   localStorage.removeItem("korvia_token");
@@ -395,7 +404,6 @@ async function logout() {
   $("password-panel").hidden = true;
   $("login-panel").hidden = false;
   showAccess("login");
-  notify("Sesión cerrada.");
 }
 
 async function loadSpaces() {

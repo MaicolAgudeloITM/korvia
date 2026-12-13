@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from korvia.chat import ChatError, ChatSource, NO_EVIDENCE_ANSWER, get_chat_provider
 from korvia.auth import (
@@ -93,6 +93,7 @@ ROLE_LABELS = {
     ROLE_EDITOR: "editor",
     ROLE_MEMBER: "miembro",
 }
+WEB_HEADERS = {"Cache-Control": "no-cache"}
 VALID_METADATA_VALUES = (str, int, float, bool, type(None))
 
 
@@ -162,7 +163,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="KORVIA — prototipo local",
     description="Extrae y versiona documentos institucionales con acceso controlado.",
-    version="0.9.0",
+    version="0.10.0",
     lifespan=lifespan,
 )
 
@@ -405,7 +406,7 @@ class AnswerSourceResponse(BaseModel):
     position: int
     score: float
     text: str
-    locations: list[str]
+    locations: list[str] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):
@@ -662,7 +663,7 @@ def _process_upload(filename: str, content: bytes):
 
 @app.get("/favicon.svg", include_in_schema=False)
 def web_icon() -> FileResponse:
-    return FileResponse(WEB_DIR / "favicon.svg", media_type="image/svg+xml")
+    return FileResponse(WEB_DIR / "favicon.svg", media_type="image/svg+xml", headers=WEB_HEADERS)
 
 
 @app.get("/health")
@@ -672,22 +673,22 @@ def health() -> dict[str, str]:
 
 @app.get("/", include_in_schema=False)
 def web_index() -> FileResponse:
-    return FileResponse(WEB_DIR / "index.html")
+    return FileResponse(WEB_DIR / "index.html", headers=WEB_HEADERS)
 
 
 @app.get("/app.js", include_in_schema=False)
 def web_script() -> FileResponse:
-    return FileResponse(WEB_DIR / "app.js", media_type="application/javascript")
+    return FileResponse(WEB_DIR / "app.js", media_type="application/javascript", headers=WEB_HEADERS)
 
 
 @app.get("/tour.js", include_in_schema=False)
 def web_tour() -> FileResponse:
-    return FileResponse(WEB_DIR / "tour.js", media_type="application/javascript")
+    return FileResponse(WEB_DIR / "tour.js", media_type="application/javascript", headers=WEB_HEADERS)
 
 
 @app.get("/styles.css", include_in_schema=False)
 def web_styles() -> FileResponse:
-    return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
+    return FileResponse(WEB_DIR / "styles.css", media_type="text/css", headers=WEB_HEADERS)
 
 
 @app.post("/api/auth/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
@@ -705,13 +706,12 @@ def register(payload: RegisterRequest, db: Session = Depends(get_session)) -> Re
         full_name=" ".join(payload.full_name.split()),
     )
     db.add_all([tenant, user])
+    # Todo se confirma junto al final: no pueden quedar usuarios sin empresa.
     try:
-        db.commit()
+        db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Ya existe un usuario con ese correo.") from exc
-    db.refresh(tenant)
-    db.refresh(user)
 
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
@@ -791,8 +791,7 @@ def create_tenant(
         raise HTTPException(status_code=422, detail="El nombre de la dependencia no puede estar vacío.")
     tenant = Tenant(name=name)
     db.add(tenant)
-    db.commit()
-    db.refresh(tenant)
+    db.flush()
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
         db, user, tenant.id, "crear_empresa", target_type="empresa", target_id=tenant.id,
@@ -1236,6 +1235,12 @@ def list_documents(
             Document.deleted_at.is_(None),
         )
         .order_by(Document.created_at.desc())
+        # Carga todo en pocas consultas y sin los vectores, que la lista no usa.
+        .options(
+            selectinload(Document.versions)
+            .selectinload(DocumentVersion.chunks)
+            .defer(DocumentChunk.embedding)
+        )
     ).all()
     return DocumentListResponse(documents=[_document_summary(document) for document in documents])
 
@@ -1394,12 +1399,13 @@ def get_version(
 @app.post("/api/tenants/{tenant_id}/search/reindex", response_model=ReindexResponse)
 def reindex_embeddings(
     tenant_id: str,
+    todo: bool = Query(default=False, description="Rehace también los vectores que ya existen."),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> ReindexResponse:
     require_owner_access(db, user, tenant_id)
     max_version = current_version_number()
-    pending = db.scalars(
+    statement = (
         select(DocumentChunk)
         .join(
             DocumentVersion,
@@ -1420,8 +1426,10 @@ def reindex_embeddings(
             Document.deleted_at.is_(None),
             DocumentVersion.version_number == max_version,
         )
-    ).all()
-    # Se rehacen todos: al cambiar de proveedor, los vectores viejos no sirven.
+    )
+    if not todo:
+        statement = statement.where(DocumentChunk.embedding.is_(None))
+    pending = db.scalars(statement).all()
 
     try:
         provider = get_provider()
@@ -1545,11 +1553,13 @@ def _answer_question(
                 text=chunk.text,
             )
         )
+        places = chunk.sources
+        if len(places) > 3:
+            places = [f"de {places[0]} a {places[-1]}"]
         context_lines.append(
             f"[{number}] {chunk.text}\n"
-            f"    Documento: {version.filename} (id: {document.id}), "
-            f"versión {version.version_number}, posición {chunk.position}, "
-            f"similitud {score:.3f}"
+            f"    Fuente: {version.filename}, versión {version.version_number}, "
+            f"{', '.join(places)}"
         )
     context = "\n\n".join(context_lines)
 
@@ -1817,17 +1827,24 @@ def sync_space(
             status_code=503,
             detail="No hay carpeta de sincronización. Configura KORVIA_SYNC_ROOT.",
         )
+    # Cada empresa solo puede leer su propia subcarpeta (nombrada con su id).
+    folder = Path(SYNC_ROOT) / tenant_id
     try:
-        files, oversized = collect_source_files(
-            Path(SYNC_ROOT), MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS
-        )
+        files, oversized = collect_source_files(folder, MAX_UPLOAD_BYTES, SUPPORTED_EXTENSIONS)
     except SyncError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Crea la carpeta '{tenant_id}' dentro de la carpeta de sincronización "
+                "y pon ahí los archivos."
+            ),
+        ) from exc
 
     started_at = utc_now()
     created = updated = unchanged = removed = 0
     errors = [f"{path}: el archivo supera el límite permitido." for path in oversized]
-    seen: set[str] = set()
+    # Un archivo demasiado grande sigue existiendo: no se oculta su versión vigente.
+    seen: set[str] = set(oversized)
     records = {
         record.relative_path: record
         for record in db.scalars(
@@ -1951,7 +1968,7 @@ def sync_status(
 
 
 @app.post("/api/documents/inspect", response_model=DocumentInspectionResponse)
-async def inspect_document(
+def inspect_document(
     file: UploadFile = File(...), _: User = Depends(get_current_user)
 ) -> DocumentInspectionResponse:
     filename = file.filename or "documento"
@@ -1960,7 +1977,7 @@ async def inspect_document(
         allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
         raise HTTPException(status_code=415, detail=f"Formato no soportado. Usa: {allowed}.")
 
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    content = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         limit_mb = MAX_UPLOAD_BYTES / 1_000_000
         raise HTTPException(

@@ -26,16 +26,22 @@ from typing import Protocol
 
 
 EMBEDDING_DIM = 384
+BATCH_SIZE = 64
 LOCAL_MODEL = "intfloat/multilingual-e5-small"  # licencia MIT
 
 # Palabras que aparecen en casi cualquier texto y no dicen de qué trata.
 STOPWORDS = frozenset(
-    """a al algo ante aqui asi cada como con contra cual cuales cuando cuanta cuantas cuanto
-    cuantos de del desde donde dos el ella ellas ellos en entre era es esa ese eso esta estan
-    estas este esto estos fue ha hace hacen hacer han hasta hay la las le les lo los mas me mi
-    mis muy no nos o para pero por porque puede pueden puedo que quien quienes se sea segun ser
-    si sin sobre son su sus tambien te tiene tienen todo todos tu un una uno unos y ya yo
-    debe deben debo""".split()
+    """
+    a al algo an and ante antes aqui are as asi at aun be been but by cada can como con
+    contra cual cuales cuando cuanta cuantas cuanto cuantos de debe deben debo del desde do
+    does donde dos el ella ellas ellos en entre era eran es esa esas ese eso esos esta estan
+    estas este esto estos for from fue fueron ha hace hacen hacer hacia han has hasta have
+    hay how if in into is it its la las le les lo los mas me mi mis muy ni no nos not o of on
+    or otra otras otro otros para pero poco por porque puede pueden puedo que quien quienes
+    se sea segun ser si sin sobre son su sus tambien tanto te that the their there these they
+    this tiene tienen to todo todos tu tus un una unas uno unos was were what when where
+    which who why will with y ya yo you your
+    """.split()
 )
 
 
@@ -64,7 +70,7 @@ def content_words(text: str) -> list[str]:
     )
     words = []
     for token in re.findall(r"\w+", plain):
-        if len(token) < 2 or token in STOPWORDS:
+        if token in STOPWORDS or (len(token) < 2 and not token.isdigit()):
             continue
         root = _root(token)
         words.append(_SAME_AS.get(root, root))
@@ -163,8 +169,13 @@ class OpenAIEmbeddingProvider:
         return self.embed([text])[0]
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
+        # Los documentos grandes se envían por tandas para no superar el límite del proveedor.
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), BATCH_SIZE):
+            vectors.extend(self._embed_batch(texts[start : start + BATCH_SIZE]))
+        return vectors
+
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         payload = json.dumps(
             {
                 "model": self._model,
@@ -186,7 +197,7 @@ class OpenAIEmbeddingProvider:
                 body = json.load(response)
             items = sorted(body["data"], key=lambda item: item["index"])
             vectors = [item["embedding"] for item in items]
-        except (urllib.error.URLError, urllib.error.HTTPError, KeyError, ValueError, TimeoutError) as exc:
+        except (OSError, KeyError, ValueError) as exc:
             raise EmbeddingError(f"No pude obtener embeddings del proveedor: {exc}") from exc
 
         if len(vectors) != len(texts):

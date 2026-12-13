@@ -431,11 +431,12 @@ def _extract_text_file(content: bytes, warnings: list[str], extension: str) -> l
             value = html.unescape(re.sub(r"<[^>]*>", " ", value))
             value = re.sub(r"\s+", " ", value).strip()
         else:
+            has_comments = extension in {".md", ".xml"}
             if in_comment:
                 if "-->" in value:
                     in_comment = False
                 continue
-            if value.startswith("<!--"):
+            if has_comments and value.startswith("<!--"):
                 in_comment = "-->" not in value
                 continue
             if extension == ".md":
@@ -461,9 +462,23 @@ def _extract_delimited(content: bytes, warnings: list[str], extension: str) -> l
 
 def _clean_rtf(text: str) -> str:
     """Quita las órdenes de formato de un RTF sin borrar su texto."""
-    text = re.sub(r"\\[a-zA-Z]+\d* ?", "", text)
+    # Las tildes llegan como \uN o \'hh; hay que traducirlas antes de borrar órdenes.
+    text = re.sub(
+        r"\\u(-?\d+) ?(?:\\'[0-9a-fA-F]{2}|\?|[^\\{}])?",
+        lambda match: chr(int(match.group(1)) % 65536),
+        text,
+    )
+    text = re.sub(
+        r"\\'([0-9a-fA-F]{2})",
+        lambda match: bytes.fromhex(match.group(1)).decode("cp1252", errors="replace"),
+        text,
+    )
+    text = re.sub(r"\\(?:par|line)(?![a-zA-Z]) ?", "\n", text)
+    text = re.sub(r"\\[a-zA-Z]+(?:-?\d+)? ?", "", text)
     text = re.sub(r"\\[^a-zA-Z]", "", text)
-    return re.sub(r"[{}]+", "\n", text)
+    text = re.sub(r"[{}]+", "\n", text)
+    # Une los pares UTF-16 (por ejemplo, emojis) para que el texto se pueda guardar.
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 def _clean_markdown_line(text: str) -> str:

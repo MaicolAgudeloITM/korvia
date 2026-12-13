@@ -1,0 +1,5 @@
+Historial de mantenimiento 2026. Datos inventados para probar KORVIA.
+15 de enero: cambio de aceite del compresor C-200. Técnica responsable: Laura Gómez.
+3 de marzo: reemplazo de la banda de transmisión por grietas. Técnico: Andrés Ruiz.
+20 de junio: cambio del filtro de aire. Técnica: Laura Gómez.
+8 de septiembre: falla por alta temperatura; se limpió el radiador. Técnico: Andrés Ruiz.
