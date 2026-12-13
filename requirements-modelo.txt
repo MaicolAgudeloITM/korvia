@@ -1,0 +1,2 @@
+# Opcional: buscar por significado con un modelo en el equipo.
+fastembed>=0.9,<0.10

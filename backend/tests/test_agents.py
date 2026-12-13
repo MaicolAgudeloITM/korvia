@@ -92,7 +92,7 @@ def test_ejecutar_el_agente_entrega_un_informe_con_fuentes(auth_client) -> None:
     assert len(data["steps"]) == 1
     assert "[1]" in data["steps"][0]["answer"]
     assert "seis meses" in data["report"]
-    assert "filtros.pdf v1 [1]" in data["report"]
+    assert "filtros.pdf v1, página 1 [1]" in data["report"]
     assert data["steps"][0]["sources"][0]["filename"] == "filtros.pdf"
 
 

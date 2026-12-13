@@ -1,4 +1,4 @@
-"""Tablas para empresas, usuarios, sesiones, espacios, versiones y fragmentos."""
+"""Tablas para dependencias, usuarios, sesiones, espacios, versiones y fragmentos."""
 
 from __future__ import annotations
 
@@ -14,6 +14,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Boolean,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,8 +34,12 @@ else:
 
 ROLE_OWNER = "owner"
 ROLE_ADMIN = "admin"
+ROLE_EDITOR = "editor"
 ROLE_MEMBER = "member"
-WRITE_ROLES = {ROLE_OWNER, ROLE_ADMIN}
+# De mayor a menor alcance. "owner" es el superusuario de la dependencia.
+ROLE_RANK = {ROLE_OWNER: 3, ROLE_ADMIN: 2, ROLE_EDITOR: 1, ROLE_MEMBER: 0}
+WRITE_ROLES = {ROLE_OWNER, ROLE_ADMIN, ROLE_EDITOR}
+MANAGE_ROLES = {ROLE_OWNER, ROLE_ADMIN}
 
 
 def new_id() -> str:
@@ -65,6 +71,10 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(300), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     memberships: Mapped[list[Membership]] = relationship(
@@ -276,7 +286,7 @@ class SyncRun(Base):
 
 
 class Agent(Base):
-    """Tarea con varios pasos que consulta el conocimiento de la empresa."""
+    """Tarea con varios pasos que consulta el conocimiento de la dependencia."""
 
     __tablename__ = "agents"
     __table_args__ = (
@@ -333,7 +343,7 @@ class AgentRun(Base):
 
 
 class AuditEvent(Base):
-    """Registro de una acción importante realizada en la empresa."""
+    """Registro de una acción importante realizada en la dependencia."""
 
     __tablename__ = "audit_events"
 

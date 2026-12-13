@@ -19,6 +19,9 @@ def test_los_archivos_de_la_interfaz_se_sirven(client) -> None:
     assert "javascript" in script.headers["content-type"]
     assert styles.status_code == 200
     assert "text/css" in styles.headers["content-type"]
+    icon = client.get("/favicon.svg")
+    assert icon.status_code == 200
+    assert "image/svg" in icon.headers["content-type"]
 
 
 def test_el_rol_de_miembro_no_dice_solo_lectura(client) -> None:

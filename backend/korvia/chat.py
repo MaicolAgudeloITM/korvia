@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Protocol, Sequence
 
 
-NO_EVIDENCE_ANSWER = "No encontré información suficiente en los documentos de esta empresa."
+NO_EVIDENCE_ANSWER = "No encontré información suficiente en los documentos de esta dependencia."
 
 SYSTEM_PROMPT = (
     "Eres el asistente de KORVIA. Responde únicamente con la información de los "
@@ -38,6 +38,7 @@ class ChatSource:
     version: int
     position: int
     score: float
+    text: str
 
 
 class ChatProvider(Protocol):
@@ -47,14 +48,15 @@ class ChatProvider(Protocol):
 
 
 class ExtractiveChatProvider:
-    """Sin modelo de IA: muestra los fragmentos encontrados con sus citas."""
+    """Sin modelo de IA: copia el texto de los fragmentos, sin reescribirlo."""
 
     name = "extractive"
 
     def answer(self, question: str, context: str, sources: Sequence[ChatSource]) -> str:
         if not sources:
             return NO_EVIDENCE_ANSWER
-        return "Esto es lo que dice la documentación encontrada:\n\n" + context
+        quotes = "\n\n".join(f"[{source.number}] {source.text}" for source in sources)
+        return "Texto exacto de la documentación encontrada:\n\n" + quotes
 
 
 class OpenAIChatProvider:

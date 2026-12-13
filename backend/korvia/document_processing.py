@@ -538,4 +538,8 @@ def _split_long_text(text: str, chunk_size: int, chunk_overlap: int) -> list[str
         if end >= len(text):
             break
         start = max(end - chunk_overlap, start + 1)
+        if not text[start - 1].isspace():
+            space = re.compile(r"\s").search(text, start, end)
+            if space:
+                start = space.end()
     return parts

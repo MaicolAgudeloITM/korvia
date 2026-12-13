@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -38,7 +39,9 @@ from korvia.auth import (
     issue_token,
     normalize_email,
     record_login_failure,
+    require_manage_access,
     require_owner_access,
+    revoke_sessions,
     require_read_access,
     require_write_access,
     revoke_token,
@@ -56,12 +59,14 @@ from korvia.document_processing import (
     process_document,
 )
 from korvia.file_storage import remove_original, save_original
-from korvia.search import current_version_number, find_similar_chunks
+from korvia.search import current_version_number, find_relevant_chunks
 from korvia.sync import SyncError, collect_source_files
 from korvia.models import (
     ROLE_ADMIN,
+    ROLE_EDITOR,
     ROLE_MEMBER,
     ROLE_OWNER,
+    ROLE_RANK,
     Agent,
     AgentRun,
     AuditEvent,
@@ -82,7 +87,12 @@ MAX_UPLOAD_BYTES = int(os.getenv("KORVIA_MAX_UPLOAD_BYTES", "25000000"))
 MIN_ANSWER_SCORE = float(os.getenv("KORVIA_MIN_ANSWER_SCORE", "0.05"))
 SYNC_ROOT = os.getenv("KORVIA_SYNC_ROOT", "").strip()
 WEB_DIR = Path(__file__).resolve().parent / "web"
-VALID_ROLES = {ROLE_ADMIN, ROLE_MEMBER}
+ROLE_LABELS = {
+    ROLE_OWNER: "superusuario",
+    ROLE_ADMIN: "administrador",
+    ROLE_EDITOR: "editor",
+    ROLE_MEMBER: "miembro",
+}
 VALID_METADATA_VALUES = (str, int, float, bool, type(None))
 
 
@@ -108,7 +118,8 @@ def _spanish_validation_detail(errors: list[dict]) -> str:
     labels = {
         "email": "email",
         "password": "contraseña",
-        "company_name": "empresa",
+        "new_password": "contraseña",
+        "company_name": "dependencia",
         "name": "nombre",
         "query": "búsqueda",
         "question": "pregunta",
@@ -150,7 +161,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="KORVIA — prototipo local",
-    description="Extrae y versiona documentos empresariales con acceso controlado.",
+    description="Extrae y versiona documentos institucionales con acceso controlado.",
     version="0.9.0",
     lifespan=lifespan,
 )
@@ -268,10 +279,15 @@ class MetadataUpdateRequest(BaseModel):
     metadata: dict[str, str | int | float | bool | None]
 
 
+DEFAULT_TENANT_NAME = "Mi dependencia"
+
+
 class RegisterRequest(BaseModel):
     email: str = Field(min_length=5, max_length=320)
     password: str = Field(min_length=8, max_length=128)
-    company_name: str = Field(min_length=1, max_length=200)
+    full_name: str = Field(default="", max_length=120)
+    # Vacío: se usa un nombre provisional que se cambia en la guía rápida.
+    company_name: str = Field(default="", max_length=200)
 
 
 class LoginRequest(BaseModel):
@@ -283,6 +299,8 @@ class UserResponse(BaseModel):
     id: str
     email: str
     created_at: datetime
+    must_change_password: bool = False
+    full_name: str = ""
 
 
 class SessionResponse(BaseModel):
@@ -313,12 +331,35 @@ class AddMemberRequest(BaseModel):
 class MemberResponse(BaseModel):
     user_id: str
     email: str
+    full_name: str = ""
     role: str
     created_at: datetime
 
 
 class MemberListResponse(BaseModel):
     members: list[MemberResponse]
+
+
+class NewMemberResponse(MemberResponse):
+    # Solo llega cuando se crea la cuenta; no se guarda en texto plano.
+    temporary_password: str | None = None
+
+
+class UpdateMemberRequest(BaseModel):
+    role: str = Field(max_length=20)
+
+
+class TemporaryPasswordResponse(BaseModel):
+    temporary_password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ProfileRequest(BaseModel):
+    full_name: str = Field(max_length=120)
 
 
 class SearchRequest(BaseModel):
@@ -363,6 +404,8 @@ class AnswerSourceResponse(BaseModel):
     version: int
     position: int
     score: float
+    text: str
+    locations: list[str]
 
 
 class AskResponse(BaseModel):
@@ -454,7 +497,13 @@ class AuditEventResponse(BaseModel):
 
 
 def _user_response(user: User) -> UserResponse:
-    return UserResponse(id=user.id, email=user.email, created_at=user.created_at)
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        created_at=user.created_at,
+        must_change_password=user.must_change_password,
+        full_name=user.full_name,
+    )
 
 
 def _primary_tenant_id(db: Session, user_id: str) -> str | None:
@@ -476,7 +525,7 @@ def _audit(
     target_id: str | None = None,
     summary: str | None = None,
 ) -> None:
-    """Escribe un evento en el historial de la empresa."""
+    """Escribe un evento en el historial de la dependencia."""
     if not tenant_id:
         return
     db.add(
@@ -611,6 +660,11 @@ def _process_upload(filename: str, content: bytes):
         raise DocumentError(422, str(exc)) from exc
 
 
+@app.get("/favicon.svg", include_in_schema=False)
+def web_icon() -> FileResponse:
+    return FileResponse(WEB_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "mode": "local-prototype"}
@@ -626,6 +680,11 @@ def web_script() -> FileResponse:
     return FileResponse(WEB_DIR / "app.js", media_type="application/javascript")
 
 
+@app.get("/tour.js", include_in_schema=False)
+def web_tour() -> FileResponse:
+    return FileResponse(WEB_DIR / "tour.js", media_type="application/javascript")
+
+
 @app.get("/styles.css", include_in_schema=False)
 def web_styles() -> FileResponse:
     return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
@@ -637,12 +696,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_session)) -> Re
     if db.scalar(select(User).where(User.email == email)) is not None:
         raise HTTPException(status_code=409, detail="Ya existe un usuario con ese correo.")
 
-    company_name = payload.company_name.strip()
-    if not company_name:
-        raise HTTPException(status_code=422, detail="El nombre de la empresa no puede estar vacío.")
+    company_name = payload.company_name.strip() or DEFAULT_TENANT_NAME
 
     tenant = Tenant(name=company_name)
-    user = User(email=email, password_hash=hash_password(payload.password))
+    user = User(
+        email=email,
+        password_hash=hash_password(payload.password),
+        full_name=" ".join(payload.full_name.split()),
+    )
     db.add_all([tenant, user])
     try:
         db.commit()
@@ -655,7 +716,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_session)) -> Re
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
         db, user, tenant.id, "registro", target_type="empresa", target_id=tenant.id,
-        summary=f"Creó la empresa {company_name}.",
+        summary=f"Creó la dependencia {company_name}.",
     )
     token = issue_token(db, user)
     return RegistrationResponse(
@@ -727,7 +788,7 @@ def create_tenant(
 ) -> TenantResponse:
     name = payload.name.strip()
     if not name:
-        raise HTTPException(status_code=422, detail="El nombre de la empresa no puede estar vacío.")
+        raise HTTPException(status_code=422, detail="El nombre de la dependencia no puede estar vacío.")
     tenant = Tenant(name=name)
     db.add(tenant)
     db.commit()
@@ -735,10 +796,69 @@ def create_tenant(
     db.add(Membership(user_id=user.id, tenant_id=tenant.id, role=ROLE_OWNER))
     _audit(
         db, user, tenant.id, "crear_empresa", target_type="empresa", target_id=tenant.id,
-        summary=f"Creó la empresa {name}.",
+        summary=f"Creó la dependencia {name}.",
     )
     db.commit()
     return _tenant_response(tenant)
+
+
+@app.patch("/api/tenants/{tenant_id}", response_model=TenantResponse)
+def rename_tenant(
+    tenant_id: str,
+    payload: TenantCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> TenantResponse:
+    require_owner_access(db, user, tenant_id)
+    name = " ".join(payload.name.split())
+    if not name:
+        raise HTTPException(status_code=422, detail="El nombre de la dependencia no puede estar vacío.")
+    tenant = db.get(Tenant, tenant_id)
+    tenant.name = name
+    _audit(
+        db, user, tenant_id, "renombrar_empresa", target_type="empresa", target_id=tenant_id,
+        summary=f"Cambió el nombre de la dependencia a {name}.",
+    )
+    db.commit()
+    return _tenant_response(tenant)
+
+
+def _member_response(membership: Membership, **extra: str | None) -> NewMemberResponse:
+    return NewMemberResponse(
+        user_id=membership.user_id,
+        email=membership.user.email,
+        full_name=membership.user.full_name,
+        role=membership.role,
+        created_at=membership.created_at,
+        **extra,
+    )
+
+
+def _require_assignable_role(actor: Membership, role: str) -> None:
+    """El superusuario asigna cualquier rol; un administrador, solo inferiores."""
+    if role not in ROLE_RANK:
+        allowed = ", ".join(sorted(ROLE_RANK))
+        raise HTTPException(status_code=422, detail=f"Rol no válido. Usa: {allowed}.")
+    if actor.role != ROLE_OWNER and ROLE_RANK[role] >= ROLE_RANK[actor.role]:
+        raise HTTPException(status_code=403, detail="No puedes asignar ese rol.")
+
+
+def _require_manageable_member(
+    db: Session, actor: Membership, tenant_id: str, user_id: str
+) -> Membership:
+    target = db.scalar(
+        select(Membership).where(
+            Membership.tenant_id == tenant_id, Membership.user_id == user_id
+        )
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="Ese usuario no está en la dependencia.")
+    # Nadie se cambia a sí mismo: así siempre queda al menos un superusuario.
+    if target.user_id == actor.user_id:
+        raise HTTPException(status_code=409, detail="No puedes cambiar tu propio acceso.")
+    if actor.role != ROLE_OWNER and ROLE_RANK.get(target.role, 0) >= ROLE_RANK[actor.role]:
+        raise HTTPException(status_code=403, detail="No puedes gestionar a ese usuario.")
+    return target
 
 
 @app.get("/api/tenants/{tenant_id}/members", response_model=MemberListResponse)
@@ -747,29 +867,18 @@ def list_members(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> MemberListResponse:
-    require_owner_access(db, user, tenant_id)
+    require_manage_access(db, user, tenant_id)
     memberships = db.scalars(
         select(Membership)
-        .join(User)
         .where(Membership.tenant_id == tenant_id)
         .order_by(Membership.created_at)
     ).all()
-    return MemberListResponse(
-        members=[
-            MemberResponse(
-                user_id=membership.user_id,
-                email=membership.user.email,
-                role=membership.role,
-                created_at=membership.created_at,
-            )
-            for membership in memberships
-        ]
-    )
+    return MemberListResponse(members=[_member_response(item) for item in memberships])
 
 
 @app.post(
     "/api/tenants/{tenant_id}/members",
-    response_model=MemberResponse,
+    response_model=NewMemberResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def add_member(
@@ -777,43 +886,146 @@ def add_member(
     payload: AddMemberRequest,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
-) -> MemberResponse:
-    require_owner_access(db, user, tenant_id)
-    if payload.role not in VALID_ROLES:
-        allowed = ", ".join(sorted(VALID_ROLES))
-        raise HTTPException(status_code=422, detail=f"Rol no válido. Usa: {allowed}.")
+) -> NewMemberResponse:
+    """Agrega a una persona. Si no tiene cuenta, la crea con contraseña temporal."""
+    actor = require_manage_access(db, user, tenant_id)
+    _require_assignable_role(actor, payload.role)
 
     email = validate_email(payload.email)
-    invited_user = db.scalar(select(User).where(User.email == email))
-    if invited_user is None:
-        raise HTTPException(
-            status_code=404, detail="No hay ningún usuario registrado con ese correo."
+    invited = db.scalar(select(User).where(User.email == email))
+    temporary = None
+    if invited is None:
+        temporary = secrets.token_urlsafe(9)
+        invited = User(
+            email=email, password_hash=hash_password(temporary), must_change_password=True
         )
-    if db.scalar(
+        db.add(invited)
+        db.flush()
+    elif db.scalar(
         select(Membership).where(
-            Membership.user_id == invited_user.id, Membership.tenant_id == tenant_id
+            Membership.user_id == invited.id, Membership.tenant_id == tenant_id
         )
     ) is not None:
-        raise HTTPException(status_code=409, detail="Ese usuario ya pertenece a la empresa.")
+        raise HTTPException(status_code=409, detail="Ese usuario ya pertenece a la dependencia.")
 
-    membership = Membership(user_id=invited_user.id, tenant_id=tenant_id, role=payload.role)
+    membership = Membership(user_id=invited.id, tenant_id=tenant_id, role=payload.role)
     db.add(membership)
     _audit(
-        db, user, tenant_id, "invitar_miembro", target_type="usuario",
-        target_id=invited_user.id, summary=f"Invitó a {invited_user.email} como {payload.role}.",
+        db, user, tenant_id, "invitar_miembro", target_type="usuario", target_id=invited.id,
+        summary=f"Agregó a {email} como {ROLE_LABELS[payload.role]}.",
     )
     try:
         db.commit()
         db.refresh(membership)
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=409, detail="Ese usuario ya pertenece a la empresa.") from exc
-    return MemberResponse(
-        user_id=membership.user_id,
-        email=invited_user.email,
-        role=membership.role,
-        created_at=membership.created_at,
+        raise HTTPException(status_code=409, detail="Ese usuario ya pertenece a la dependencia.") from exc
+    return _member_response(membership, temporary_password=temporary)
+
+
+@app.patch("/api/tenants/{tenant_id}/members/{user_id}", response_model=MemberResponse)
+def update_member(
+    tenant_id: str,
+    user_id: str,
+    payload: UpdateMemberRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> MemberResponse:
+    actor = require_manage_access(db, user, tenant_id)
+    target = _require_manageable_member(db, actor, tenant_id, user_id)
+    _require_assignable_role(actor, payload.role)
+    target.role = payload.role
+    _audit(
+        db, user, tenant_id, "cambiar_rol", target_type="usuario", target_id=user_id,
+        summary=f"Cambió a {target.user.email} a {ROLE_LABELS[payload.role]}.",
     )
+    db.commit()
+    return _member_response(target)
+
+
+@app.delete(
+    "/api/tenants/{tenant_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+def remove_member(
+    tenant_id: str,
+    user_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> None:
+    """Quita el acceso a la dependencia. La cuenta y el historial se conservan."""
+    actor = require_manage_access(db, user, tenant_id)
+    target = _require_manageable_member(db, actor, tenant_id, user_id)
+    _audit(
+        db, user, tenant_id, "quitar_miembro", target_type="usuario", target_id=user_id,
+        summary=f"Quitó el acceso a {target.user.email}.",
+    )
+    db.delete(target)
+    db.commit()
+
+
+@app.post(
+    "/api/tenants/{tenant_id}/members/{user_id}/password",
+    response_model=TemporaryPasswordResponse,
+)
+def reset_member_password(
+    tenant_id: str,
+    user_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> TemporaryPasswordResponse:
+    actor = require_manage_access(db, user, tenant_id)
+    target = _require_manageable_member(db, actor, tenant_id, user_id)
+    # Una cuenta usada en otras dependencias no se toca desde aquí.
+    other = db.scalar(
+        select(Membership).where(
+            Membership.user_id == user_id, Membership.tenant_id != tenant_id
+        )
+    )
+    if other is not None:
+        raise HTTPException(
+            status_code=409, detail="Esa cuenta pertenece a otras dependencias."
+        )
+    temporary = secrets.token_urlsafe(9)
+    target.user.password_hash = hash_password(temporary)
+    target.user.must_change_password = True
+    revoke_sessions(db, user_id)
+    _audit(
+        db, user, tenant_id, "restablecer_contrasena", target_type="usuario", target_id=user_id,
+        summary=f"Dio una contraseña temporal a {target.user.email}.",
+    )
+    db.commit()
+    return TemporaryPasswordResponse(temporary_password=temporary)
+
+
+@app.patch("/api/auth/profile", response_model=UserResponse)
+def update_profile(
+    payload: ProfileRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> UserResponse:
+    """Cada persona edita solo sus propios datos."""
+    account = db.get(User, user.id)
+    account.full_name = " ".join(payload.full_name.split())
+    db.commit()
+    return _user_response(account)
+
+
+@app.post("/api/auth/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    payload: ChangePasswordRequest,
+    authorization: str = Header(),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> None:
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=403, detail="La contraseña actual no es correcta.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=422, detail="La nueva contraseña debe ser distinta.")
+    account = db.get(User, user.id)
+    account.password_hash = hash_password(payload.new_password)
+    account.must_change_password = False
+    revoke_sessions(db, user.id, keep_token=authorization[7:].strip())
+    db.commit()
 
 
 @app.post(
@@ -844,7 +1056,7 @@ def create_space(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
-            status_code=409, detail="Ya existe un espacio con ese nombre en esta empresa."
+            status_code=409, detail="Ya existe un espacio con ese nombre en esta dependencia."
         ) from exc
     db.refresh(space)
     return SpaceResponse(
@@ -1206,10 +1418,10 @@ def reindex_embeddings(
         .where(
             Document.tenant_id == tenant_id,
             Document.deleted_at.is_(None),
-            DocumentChunk.embedding.is_(None),
             DocumentVersion.version_number == max_version,
         )
     ).all()
+    # Se rehacen todos: al cambiar de proveedor, los vectores viejos no sirven.
 
     try:
         provider = get_provider()
@@ -1243,22 +1455,21 @@ def search_documents(
 
     try:
         provider = get_provider()
-        query_vector = provider.embed([payload.query])[0]
+        query_vector = provider.embed_query(payload.query)
     except EmbeddingError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    matches = [
-        match
-        for match in find_similar_chunks(
-            db,
-            tenant_id,
-            query_vector,
-            payload.top_k,
-            space_id=payload.space_id,
-            metadata_filters=payload.metadata_filters,
-        )
-        if match[3] >= MIN_ANSWER_SCORE
-    ]
+    matches = find_relevant_chunks(
+        db,
+        tenant_id,
+        payload.query,
+        query_vector,
+        payload.top_k,
+        provider_name=provider.name,
+        min_score=MIN_ANSWER_SCORE,
+        space_id=payload.space_id,
+        metadata_filters=payload.metadata_filters,
+    )
     return SearchResponse(
         provider=provider.name,
         results=[
@@ -1288,22 +1499,23 @@ def _answer_question(
 ) -> AskResponse:
     """Busca evidencia y responde. El permiso ya lo comprobó quien llama."""
     try:
-        query_vector = get_provider().embed([question])[0]
+        provider = get_provider()
+        query_vector = provider.embed_query(question)
     except EmbeddingError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    matches = [
-        match
-        for match in find_similar_chunks(
-            db,
-            tenant_id,
-            query_vector,
-            top_k,
-            space_id=space_id,
-            metadata_filters=metadata_filters or {},
-        )
-        if match[3] >= MIN_ANSWER_SCORE
-    ]
+    matches = find_relevant_chunks(
+        db,
+        tenant_id,
+        question,
+        query_vector,
+        top_k,
+        provider_name=provider.name,
+        min_score=MIN_ANSWER_SCORE,
+        space_id=space_id,
+        metadata_filters=metadata_filters,
+        only_best=True,
+    )
 
     sources: list[AnswerSourceResponse] = []
     chat_sources: list[ChatSource] = []
@@ -1318,6 +1530,8 @@ def _answer_question(
                 version=version.version_number,
                 position=chunk.position,
                 score=rounded,
+                text=chunk.text,
+                locations=list(chunk.sources),
             )
         )
         chat_sources.append(
@@ -1328,6 +1542,7 @@ def _answer_question(
                 version=version.version_number,
                 position=chunk.position,
                 score=rounded,
+                text=chunk.text,
             )
         )
         context_lines.append(
@@ -1479,7 +1694,8 @@ def run_agent(
             )
         )
         sources_text = ", ".join(
-            f"{source.filename} v{source.version} [{source.number}]" for source in answer.sources
+            f"{source.filename} v{source.version}, {', '.join(source.locations)} [{source.number}]"
+                for source in answer.sources
         ) or "ninguna"
         report_lines.append(f"## {index}. {question}\n\n{answer.answer}\n\nFuentes: {sources_text}")
 
@@ -1563,8 +1779,8 @@ def list_audit_events(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> list[AuditEventResponse]:
-    """Muestra la actividad reciente de la empresa. Solo dueño o administrador."""
-    require_write_access(db, user, tenant_id)
+    """Muestra la actividad reciente de la dependencia. Solo el superusuario."""
+    require_owner_access(db, user, tenant_id)
     events = db.scalars(
         select(AuditEvent)
         .where(AuditEvent.tenant_id == tenant_id)

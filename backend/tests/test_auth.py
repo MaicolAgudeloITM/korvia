@@ -152,3 +152,30 @@ def test_no_se_puede_agregar_a_quien_ya_pertenece(auth_client) -> None:
     )
 
     assert respuesta.status_code == 409
+
+
+def test_registro_sin_dependencia_y_cambio_de_nombre(client):
+    registered = client.post(
+        "/api/auth/register",
+        json={"email": "nueva@ejemplo.com", "password": "clave-segura-123", "full_name": " Ana   Pérez "},
+    )
+    assert registered.status_code == 201, registered.text
+    data = registered.json()
+    assert data["tenant"]["name"] == "Mi dependencia"
+    assert data["user"]["full_name"] == "Ana Pérez"
+
+    headers = {"Authorization": f"Bearer {data['token']}"}
+    url = f"/api/tenants/{data['tenant']['id']}"
+    assert client.patch(url, json={"name": "   "}, headers=headers).status_code == 422
+    renamed = client.patch(url, json={"name": "Sistemas"}, headers=headers)
+    assert renamed.status_code == 200, renamed.text
+    assert client.get("/api/auth/me", headers=headers).json()["memberships"][0]["tenant_name"] == "Sistemas"
+
+    other = client.post(
+        "/api/auth/register",
+        json={"email": "otra@ejemplo.com", "password": "clave-segura-123"},
+    ).json()
+    forbidden = client.patch(
+        url, json={"name": "Ajena"}, headers={"Authorization": f"Bearer {other['token']}"}
+    )
+    assert forbidden.status_code == 403

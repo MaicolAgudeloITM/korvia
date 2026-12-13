@@ -23,14 +23,15 @@ def _source() -> ChatSource:
         version=1,
         position=0,
         score=0.5,
+        text="El filtro se cambia cada seis meses.",
     )
 
 
-def test_el_proveedor_extractivo_muestra_el_contexto_con_citas() -> None:
+def test_el_proveedor_extractivo_copia_el_texto_con_citas() -> None:
     provider = ExtractiveChatProvider()
 
-    assert provider.answer("¿qué dice?", "[1] El filtro se cambia cada seis meses.", [_source()]) == (
-        "Esto es lo que dice la documentación encontrada:\n\n"
+    assert provider.answer("¿qué dice?", "contexto con datos técnicos", [_source()]) == (
+        "Texto exacto de la documentación encontrada:\n\n"
         "[1] El filtro se cambia cada seis meses."
     )
     assert provider.answer("¿qué dice?", "", []) == NO_EVIDENCE_ANSWER

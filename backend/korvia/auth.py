@@ -16,12 +16,12 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from korvia.database import get_session
-from korvia.models import Membership, Session as UserSession, User, WRITE_ROLES
+from korvia.models import MANAGE_ROLES, Membership, Session as UserSession, User, WRITE_ROLES
 
 
 PBKDF2_ITERATIONS = 600_000
@@ -125,7 +125,20 @@ def revoke_token(db: Session, token: str) -> None:
         db.commit()
 
 
+# Lo único permitido mientras la contraseña sea la temporal.
+_PATHS_WITH_TEMPORARY_PASSWORD = {"/api/auth/me", "/api/auth/logout", "/api/auth/password"}
+
+
+def revoke_sessions(db: Session, user_id: str, *, keep_token: str | None = None) -> None:
+    """Cierra las sesiones de un usuario. No hace commit."""
+    keep = _hash_token(keep_token) if keep_token else None
+    for session in db.scalars(select(UserSession).where(UserSession.user_id == user_id)):
+        if session.token_hash != keep:
+            db.delete(session)
+
+
 def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_session),
 ) -> User:
@@ -147,6 +160,11 @@ def get_current_user(
     user = db.get(User, session.user_id)
     if user is None:
         raise _UNAUTHORIZED
+    if user.must_change_password and request.url.path not in _PATHS_WITH_TEMPORARY_PASSWORD:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cambia tu contraseña temporal para continuar.",
+        )
     return user
 
 
@@ -160,7 +178,7 @@ def get_membership(db: Session, user: User, tenant_id: str) -> Membership:
     if membership is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="No tienes acceso a esta empresa.",
+            detail="No tienes acceso a esta dependencia.",
         )
     return membership
 
@@ -184,6 +202,16 @@ def require_owner_access(db: Session, user: User, tenant_id: str) -> Membership:
     if membership.role != "owner":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo el dueño de la empresa puede gestionar sus usuarios.",
+            detail="Solo el superusuario puede hacer esto.",
+        )
+    return membership
+
+
+def require_manage_access(db: Session, user: User, tenant_id: str) -> Membership:
+    membership = get_membership(db, user, tenant_id)
+    if membership.role not in MANAGE_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Solo el superusuario o un administrador pueden gestionar esto.",
         )
     return membership

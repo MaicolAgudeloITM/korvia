@@ -59,7 +59,7 @@ def test_la_busqueda_ignora_fragmentos_sin_relacion(auth_client) -> None:
         0.0,
     )
 
-    with patch("korvia.main.find_similar_chunks", return_value=[sin_relacion]):
+    with patch("korvia.search.find_similar_chunks", return_value=[sin_relacion]):
         response = auth_client.post(
             f"/api/tenants/{tenant_id}/search", json={"query": "filtro"}
         )
@@ -171,3 +171,58 @@ def test_un_miembro_puede_buscar_pero_no_reindexar(auth_client, client) -> None:
     assert search.status_code == 200
     assert len(search.json()["results"]) == 1
     assert reindex.status_code == 403
+
+
+def test_la_busqueda_muestra_solo_la_seccion_que_responde(auth_client) -> None:
+    tenant_id, space_id = create_space(auth_client)
+    guide = (
+        "Atasco de papel\nApaga la impresora y retira la hoja.\n\n"
+        "Cambio de tóner\nLo solicita cada oficina a Sistemas en 2 días.\n"
+    )
+    uploaded = auth_client.post(
+        f"/api/tenants/{tenant_id}/spaces/{space_id}/documents",
+        files={"file": ("guia.txt", guide.encode("utf-8"), "text/plain")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    answer = auth_client.post(
+        f"/api/tenants/{tenant_id}/ask", json={"question": "La impresora se trabó"}
+    ).json()
+
+    assert [item["text"] for item in answer["sources"]] == [
+        "Atasco de papel\nApaga la impresora y retira la hoja."
+    ]
+    assert answer["sources"][0]["locations"] == ["línea 1", "línea 2"]
+    vacations = auth_client.post(
+        f"/api/tenants/{tenant_id}/ask", json={"question": "¿Cuántos días de vacaciones tengo?"}
+    ).json()
+    assert vacations["sources"] == []
+
+
+def test_con_modelo_local_encuentra_por_significado(auth_client, monkeypatch) -> None:
+    """Modelo simulado: "laptop" y "portátil" apuntan al mismo lado."""
+
+    def vector(text: str) -> list[float]:
+        about_laptops = "portátil" in text.lower() or "laptop" in text.lower()
+        return [1.0, 0.0] + [0.0] * 382 if about_laptops else [0.0, 1.0] + [0.0] * 382
+
+    monkeypatch.setenv("KORVIA_EMBEDDING_PROVIDER", "local-model")
+    monkeypatch.setattr(
+        "korvia.embeddings.LocalModelEmbeddingProvider._run",
+        lambda self, texts: [vector(text) for text in texts],
+    )
+    tenant_id, space_id = create_space(auth_client)
+    guide = "Préstamo\nEl portátil se pide a Sistemas.\n\nCafetería\nAbre a las ocho.\n"
+    upload_url = f"/api/tenants/{tenant_id}/spaces/{space_id}/documents"
+    uploaded = auth_client.post(
+        upload_url, files={"file": ("guia.txt", guide.encode("utf-8"), "text/plain")}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    answer = auth_client.post(
+        f"/api/tenants/{tenant_id}/ask", json={"question": "¿Me prestan una laptop?"}
+    ).json()
+
+    assert [item["text"] for item in answer["sources"]] == [
+        "Préstamo\nEl portátil se pide a Sistemas."
+    ]

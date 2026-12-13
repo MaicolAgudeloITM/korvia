@@ -54,6 +54,32 @@ def test_la_respuesta_cita_las_fuentes(auth_client) -> None:
     assert data["sources"][0]["score"] > 0
 
 
+def test_la_cita_es_el_texto_exacto_y_dice_la_pagina(auth_client) -> None:
+    tenant_id, space_id = create_space(auth_client)
+    upload(auth_client, tenant_id, space_id, "filtros.pdf", "El filtro se cambia cada seis meses.")
+
+    data = ask(auth_client, tenant_id, "¿cada cuánto se cambia el filtro?").json()
+
+    source = data["sources"][0]
+    assert source["text"] == "El filtro se cambia cada seis meses."
+    assert source["locations"] == ["página 1"]
+    assert data["answer"].endswith("[1] " + source["text"])
+    assert "similitud" not in data["answer"]
+
+
+def test_no_trae_documentos_que_solo_comparten_palabras_comunes(auth_client) -> None:
+    tenant_id, space_id = create_space(auth_client)
+    upload(auth_client, tenant_id, space_id, "equipos.pdf", "La solicitud de un equipo usa el formato FT-01.")
+    upload(auth_client, tenant_id, space_id, "copias.pdf", "La copia de los servidores se hace el viernes.")
+
+    pregunta = ask(auth_client, tenant_id, "¿Cómo se solicita un equipo?").json()
+    ajena = ask(auth_client, tenant_id, "¿Cuál es la clave del wifi?").json()
+
+    assert [source["filename"] for source in pregunta["sources"]] == ["equipos.pdf"]
+    assert ajena["sources"] == []
+    assert ajena["answer"] == NO_EVIDENCE_ANSWER
+
+
 def test_un_markdown_tambien_responde_con_citas(auth_client) -> None:
     tenant_id, space_id = create_space(auth_client)
     content = b"# Mantenimiento\nEl filtro se cambia cada seis meses."

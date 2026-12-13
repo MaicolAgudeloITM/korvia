@@ -122,6 +122,17 @@ def test_long_text_is_split_and_retains_source() -> None:
     assert all(chunk.sources == ("página 4",) for chunk in chunks)
 
 
+def test_long_text_is_not_cut_inside_a_word() -> None:
+    words = [f"palabra{number}" for number in range(60)]
+    chunks = chunk_blocks(
+        [TextBlock(" ".join(words), "página 1")], chunk_size=80, chunk_overlap=15
+    )
+
+    assert len(chunks) > 1
+    assert all(word in words for chunk in chunks for word in chunk.text.split())
+    assert {word for chunk in chunks for word in chunk.text.split()} == set(words)
+
+
 def make_odf(body: str) -> bytes:
     xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
